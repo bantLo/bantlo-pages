@@ -83,6 +83,14 @@ self.addEventListener('fetch', (event) => {
           return networkResponse;
         })
         .catch(() => {
+          // The version file is a probe, not a page. Handing it the cached
+          // shell when offline made the poller read index.html as the version
+          // string and offer an "update" to a host it cannot reach. A failed
+          // probe must look failed: a non-OK response is what the poller
+          // treats as "no update right now".
+          if (isVersion) {
+            return new Response('', { status: 503, statusText: 'Offline' });
+          }
           // Offline: any cached shell beats a browser error page.
           return caches.match(event.request).then((cached) => cached || caches.match('/index.html'));
         })
