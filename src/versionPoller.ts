@@ -2,25 +2,59 @@ import { useEffect } from 'react';
 
 const INSTALLED_VERSION_KEY = 'bantlo_installed_version';
 const LATEST_VERSION_KEY = 'bantlo_latest_server_version';
+
+// A version is digits separated by dots, e.g. 2.5.1. Anything else is not a
+// version file: the host answers unknown paths with index.html, and the
+// service worker used to do the same when offline, so the body can be a whole
+// HTML document. Treating that as a version string produced an update prompt
+// whose "version" was the page source.
+const VERSION_PATTERN = /^\d+(\.\d+)*$/;
+
+export interface VersionInfo {
+  version: string;
+  message?: string;
+  published_at?: string;
+  [key: string]: unknown;
+}
+
+/**
+ * Parse the body of version.info. Returns null when the body is not a
+ * recognisable version payload, so callers treat it as "no answer" rather
+ * than as a new release.
+ */
+export function parseVersionInfo(text: string): VersionInfo | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+
+  if (trimmed.startsWith('{')) {
+    try {
+      const data = JSON.parse(trimmed);
+      if (data && typeof data.version === 'string' && VERSION_PATTERN.test(data.version.trim())) {
+        return { ...data, version: data.version.trim() };
+      }
+    } catch {
+      // fall through: malformed JSON is not a version payload
+    }
+    return null;
+  }
+
+  // Legacy plain-text form: the file holds only the version number.
+  return VERSION_PATTERN.test(trimmed) ? { version: trimmed } : null;
+}
+
 export async function checkVersion() {
   try {
     // 1. Direct fetch from deployment site with cache-busting timestamp
     const fetchUrl = `/version.info?t=${Date.now()}`;
     const response = await fetch(fetchUrl, { cache: 'no-store' });
     if (!response.ok) return null;
-    
-    const text = await response.text();
-    let latestData: any = { version: '0.0.0' };
-    
-    try {
-      if (text.trim().startsWith('{')) {
-        latestData = JSON.parse(text);
-      } else {
-        latestData = { version: text.trim() };
-      }
-    } catch (e) {
-      latestData = { version: text.trim() || 'Unknown' };
+
+    const parsed = parseVersionInfo(await response.text());
+    if (!parsed) {
+      console.warn('[Version Poller] version.info did not contain a version; ignoring');
+      return null;
     }
+    const latestData: any = parsed;
 
     // 2. Identify what is currently "Installed" (Actually running in memory)
     let installedVersion = localStorage.getItem(INSTALLED_VERSION_KEY);
